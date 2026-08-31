@@ -61,49 +61,55 @@ def check_prerequisites() -> None:
         print("    just is not installed - fine, nothing here needs it.")
 
 
+# Run inside the project's venv, not this interpreter. bootstrap.py is started
+# by whatever python is on PATH - which is the point, since it has to work before
+# anything is installed - so it cannot import the project's dependencies itself.
+_PROBE = """
+import sys
+from dp_core.settings import Settings
+
+settings = Settings()
+print(f"    source root : {settings.source_root}")
+print(f"    work root   : {settings.work_root}")
+problems = 0
+for problem in settings.check():
+    print(f"    config: {problem}")
+    problems += 1
+
+if settings.source_root.is_dir():
+    files = sum(1 for p in settings.source_root.rglob("*") if p.is_file())
+    print(f"    sample data : {files} files")
+    if not files:
+        print("    no sample data - run: uv run dp seed")
+        problems += 1
+else:
+    print(f"    sample data : missing ({settings.source_root})")
+    problems += 1
+
+try:
+    from dp_hub.app import create_app
+    print(f"    hub         : builds, {len(create_app().openapi()['paths'])} API paths")
+except Exception as exc:
+    print(f"    hub failed to build: {exc}")
+    problems += 1
+
+sys.exit(1 if problems else 0)
+"""
+
+
 def verify() -> int:
     """The claims worth checking after a setup: does it hold together?"""
-    problems = 0
-
     say("verifying")
-    sys.path.insert(0, str(ROOT / "packages" / "core" / "src"))
-    sys.path.insert(0, str(ROOT / "packages" / "hub" / "src"))
-    try:
-        from dp_core.settings import Settings
-    except ImportError as exc:
-        print(f"    cannot import dp_core: {exc}", file=sys.stderr)
-        return 1
+    probe = subprocess.run(
+        ["uv", "run", "python", "-c", _PROBE], cwd=ROOT, capture_output=True, text=True
+    )
+    print(probe.stdout.rstrip())
+    if probe.stderr.strip() and probe.returncode:
+        print(probe.stderr.strip(), file=sys.stderr)
+    problems = 1 if probe.returncode else 0
 
-    settings = Settings()
-    print(f"    source root : {settings.source_root}")
-    print(f"    work root   : {settings.work_root}")
-    for problem in settings.check():
-        print(f"    config: {problem}", file=sys.stderr)
+    if not run("uv", "run", "python", "scripts/gen-contract.py", "--check", optional=True):
         problems += 1
-
-    if settings.source_root.is_dir():
-        files = sum(1 for _ in settings.source_root.rglob("*") if _.is_file())
-        print(f"    sample data : {files} files")
-        if not files:
-            print("    no sample data - run: uv run dp seed", file=sys.stderr)
-            problems += 1
-    else:
-        print(f"    sample data : missing ({settings.source_root})", file=sys.stderr)
-        problems += 1
-
-    try:
-        from dp_hub.app import create_app
-
-        app = create_app()
-        paths = len(app.openapi()["paths"])
-        print(f"    hub         : builds, {paths} API paths")
-    except Exception as exc:
-        print(f"    hub failed to build: {exc}", file=sys.stderr)
-        problems += 1
-
-    ok = run("uv", "run", "python", "scripts/gen-contract.py", "--check", optional=True)
-    problems += 0 if ok else 1
-
     return problems
 
 
