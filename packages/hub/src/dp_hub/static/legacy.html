@@ -251,7 +251,12 @@ thead .rownum{background:var(--sunk)}
   </div>
 </div>
 
-<script>
+<script type="module">
+/* The API layer lives in api.js so this console and anything built later
+   share one definition of the contract. Relative import, so it resolves
+   correctly when the hub is mounted under DP_BASE_PATH. */
+import { hub } from "./static/api.js";
+
 const $ = s => document.querySelector(s);
 let CAT = null, LIMIT = 1000, LAST = null;
 
@@ -270,18 +275,11 @@ const fmtBytes = n => {
 const fmtNum = n => n.toLocaleString("en-US");
 const plural = (n, word) => `${fmtNum(n)} ${word}${n === 1 ? "" : "s"}`;
 
-async function api(path, opts) {
-  const res = await fetch(path, opts);
-  const data = await res.json().catch(() => ({error: "The server sent something unreadable."}));
-  if (!res.ok) throw new Error(data.error || ("Request failed with status " + res.status));
-  return data;
-}
-
 /* ---------- catalog ---------- */
 async function loadCatalog(rescan) {
   $("#counts").textContent = rescan ? "rescanning…" : "";
   try {
-    CAT = rescan ? await api("/api/refresh", {method:"POST"}) : await api("/api/catalog");
+    CAT = rescan ? await hub.refresh() : await hub.catalog();
   } catch (e) { showError(e.message); return; }
   LIMIT = (CAT.limits && CAT.limits.row_limit) || 1000;
   $("#dataDir").textContent = (CAT.roots || []).map(r => r.name).join(" \u00b7 ") || "no roots";
@@ -326,14 +324,14 @@ function drawTree() {
       btn.setAttribute("aria-expanded", "false");
       btn.innerHTML =
         `<span class="name"><b>${t.table}</b><em>${fmtNum(t.rows)}</em></span>
-         <span class="stripes">${t.columns.slice(0,64).map(c=>`<i class="f-${fam(c.type)}"></i>`).join("")}</span>`;
+         <span class="stripes">${t.columns.slice(0,64).map(c=>`<i class="f-${c.family}"></i>`).join("")}</span>`;
       btn.title = `${t.relpath} · ${t.columns.length} columns · ${fmtBytes(t.bytes)}`;
       const cols = document.createElement("div");
       cols.className = "cols";
       for (const c of t.columns) {
         const cb = document.createElement("button");
         cb.className = "col";
-        cb.innerHTML = `<span class="dot f-${fam(c.type)}"></span><span class="cn">${c.name}</span><span class="ct">${c.type.toLowerCase()}</span>`;
+        cb.innerHTML = `<span class="dot f-${c.family}"></span><span class="cn">${c.name}</span><span class="ct">${c.type.toLowerCase()}</span>`;
         cb.onclick = ev => { ev.stopPropagation(); insertAtCursor(needsQuote(c.name) ? `"${c.name}"` : c.name); };
         cols.appendChild(cb);
       }
@@ -357,15 +355,6 @@ function drawTree() {
   if (!shown) tree.innerHTML = `<div class="notice">Nothing matches “${q}”.</div>`;
 }
 
-const fam = t => {
-  const u = t.toUpperCase();
-  if (u.endsWith("[]") || /^(STRUCT|MAP|LIST|UNION|BLOB|JSON)/.test(u)) return "other";
-  if (u.startsWith("BOOL")) return "bool";
-  if (/^(DATE|TIME|INTERVAL)/.test(u)) return "time";
-  if (/(INT|DEC|DOUBLE|FLOAT|REAL|NUMERIC|HUGEINT)/.test(u)) return "num";
-  if (/^(VARCHAR|STRING|UUID)/.test(u)) return "txt";
-  return "other";
-};
 const needsQuote = n => !/^[a-z_][a-z0-9_]*$/.test(n);
 
 function autoGrow() {
@@ -403,17 +392,13 @@ async function run() {
   $("#meta").innerHTML = `<span class="busy">running${partial ? " selection" : ""}…</span>`;
   const t0 = performance.now();
   try {
-    const r = await api("/api/query", {
-      method: "POST",
-      headers: {"Content-Type":"application/json"},
-      body: JSON.stringify({sql, limit: LIMIT}),
-    });
+    const r = await hub.query(sql, LIMIT);
     LAST = r;
     remember(sql);
     renderRows(r);
     const wall = Math.round(performance.now() - t0);
     $("#meta").innerHTML = `${partial ? "selection · " : ""}${plural(r.row_count, "row")} · ${r.elapsed_ms} ms engine · ${wall} ms round trip`
-      + (r.truncated ? ` · <span class="warn">stopped at ${fmtNum(LIMIT)} — add a LIMIT or aggregate to see the rest</span>` : "");
+      + (r.truncated ? ` · <span class="warn">stopped at ${fmtNum(r.row_count)} — add a LIMIT or aggregate to see the rest</span>` : "");
   } catch (e) {
     LAST = null;
     showError(e.message);
@@ -446,11 +431,7 @@ async function ask() {
   $("#draft").hidden = true;
   $("#askHint").innerHTML = `<span class="spin">▍</span> writing SQL…`;
   try {
-    const r = await api("/api/ask", {
-      method: "POST",
-      headers: {"Content-Type":"application/json"},
-      body: JSON.stringify({question, sql: $("#sql").value}),
-    });
+    const r = await hub.ask(question, $("#sql").value);
     $("#draftSql").textContent = r.sql;
     $("#draftNote").textContent = r.note || "Check it before running.";
     $("#draft").hidden = false;
@@ -482,23 +463,12 @@ async function download(fmt, label) {
   btn.disabled = true;
   $("#meta").innerHTML = `<span class="busy">writing ${label}…</span>`;
   try {
-    const res = await fetch("/api/export", {
-      method: "POST",
-      headers: {"Content-Type":"application/json"},
-      body: JSON.stringify({sql, format: fmt}),
-    });
-    if (!res.ok) {
-      const err = await res.json().catch(() => ({}));
-      throw new Error(err.error || ("Export failed with status " + res.status));
-    }
-    const name = res.headers.get("X-Export-Name") || ("query." + fmt);
-    const rows = res.headers.get("X-Export-Rows");
-    const blob = await res.blob();
+    const {blob, name, rows} = await hub.fetchExport(sql, fmt);
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 4000);
-    $("#meta").innerHTML = `${name} · ${plural(+rows, "row")} · ${fmtBytes(blob.size)}`;
+    $("#meta").innerHTML = `${name} · ${plural(rows, "row")} · ${fmtBytes(blob.size)}`;
   } catch (e) {
     showError(e.message);
     $("#meta").textContent = "";

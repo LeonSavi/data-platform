@@ -9,6 +9,20 @@ import pytest
 from dp_core.seed import seed_source
 from dp_core.source import SourceFS
 
+# The default `uv sync` deliberately leaves out dagster and dbt - they are ~300 MB
+# that only the work machine runs (see the comment in the root pyproject.toml).
+# But two test modules import dagster at module scope, so on that install pytest
+# died during collection and ran *nothing*: the quickstart in README.md was a
+# hard error, and CI never noticed because CI always syncs --group pipelines.
+#
+# Skip those two rather than fail, so `uv sync && uv run pytest` is a real check
+# on a light clone.
+collect_ignore = []
+try:
+    import dagster  # noqa: F401
+except ImportError:
+    collect_ignore += ["test_agenda.py", "test_pipeline.py"]
+
 
 @pytest.fixture(scope="session")
 def sample_root(tmp_path_factory: pytest.TempPathFactory) -> Path:

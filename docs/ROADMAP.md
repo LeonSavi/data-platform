@@ -8,12 +8,12 @@ below stop matching it; counts are `.py` files unless stated.
 | Package | Files | What works |
 | --- | --- | --- |
 | `packages/core` | 7 | Settings, `SourceFS`, work paths, synthetic seed, `dp` CLI |
-| `packages/hub` | 12 + the legacy console | Catalog over 3 roots, SQL guard, 7 export formats, views, API tokens, legacy UI |
+| `packages/hub` | 14 + the console | Catalog over 3 roots, SQL guard, 7 export formats, views, API tokens, typed contract, shared JS client, console |
 | `packages/pipelines` | 8 | 6 extract assets, the agenda parser, polling sensor, dbt assets with joined lineage |
 | `packages/transform` | 22 | 7 staging → 3 intermediate → 5 marts, 49 dbt tests |
 | `packages/client` | 6 | `Hub`, pandas/polars/arrow/duckdb, `dphub` CLI, contract tests |
 
-**259 tests passing.** `just pipeline` runs end to end: PASS=64, ERROR=0.
+**267 tests passing.** `just pipeline` runs end to end: PASS=64, ERROR=0.
 
 The **operational agenda** is the first workload modelled from the division's real work rather
 than from synthetic finance data: the workbook is read positionally across every sheet, its
@@ -25,7 +25,7 @@ bridge so *"everything touching this index in the next 30 days"* is one query. S
 
 | | Status |
 | --- | --- |
-| `frontend/` | **empty** — the legacy vanilla-JS console is what serves today |
+| `frontend/` | **empty** — the vanilla-JS console serves today and now consumes the shared typed client |
 | `infra/` | **empty** — no compose, no systemd, no Caddyfile |
 | Token page in the console | absent — tokens can only be created via the API |
 | Incidents (`dp_core/incidents.py`) | absent |
@@ -73,7 +73,10 @@ structural, and `DP_REQUIRE_RO_MOUNT=true`.
   (see [ADR-0008](adr/0008-public-repo-internal-package.md)), set up the group deploy token.
   Small chunk, real value, needs no frontend.
 - **Frontend** — Vite + React, virtualised grid, CodeMirror SQL editor. The largest remaining
-  chunk and the most visible.
+  chunk and the most visible. Now unblocked: the contract is typed and committed, and
+  `static/api.js` is the client to build on. Two things to decide first — `StaticFiles`
+  has no SPA fallback, so a deep route 404s; and there is no CORS middleware, so the dev
+  server must proxy rather than call across origins.
 - **Incidents** — failure bundles a coding agent can act on.
 - **AI console** — the verb set from [ADR-0010](adr/0010-command-console-not-shell.md), plus
   exposing the hub as an MCP server so Hermes gets typed tools rather than pasted text.

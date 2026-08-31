@@ -35,7 +35,7 @@ from typing import Any
 
 import duckdb
 
-from dp_hub.sqlguard import IDENT_OK, QueryRejected, check_query, quote
+from dp_hub.sqlguard import IDENT_OK, QueryRejected, check_query, quote, type_family
 
 __all__ = ["StoredView", "ViewStore", "ViewStoreError"]
 
@@ -251,7 +251,7 @@ class ViewStore:
             "relpath": f"{view.schema}/{view.name}.sql",
             "bytes": path.stat().st_size if path.is_file() else 0,
             "rows": int(rows),
-            "columns": [{"name": c[0], "type": c[1]} for c in cols],
+            "columns": [{"name": c[0], "type": c[1], "family": type_family(c[1])} for c in cols],
             "owner": view.owner,
             "description": view.description,
         }

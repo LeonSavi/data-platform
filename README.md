@@ -1,5 +1,9 @@
 # data-platform
 
+**Start here:** [`docs/SETUP.md`](docs/SETUP.md) — clone to a working console in one
+command, on a machine with nothing installed. Agents should read
+[`AGENTS.md`](AGENTS.md) first; the HTTP contract is [`docs/API.md`](docs/API.md).
+
 A read-only analytics console over a locked-down file share, with a Dagster +
 dbt backend that turns email, spreadsheets and documents on that share into
 queryable tables.

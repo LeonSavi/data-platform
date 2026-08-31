@@ -44,11 +44,14 @@ test:
 check-docs:
     uv run python scripts/check-links.py
     @uv run python scripts/check-status.py
+    @uv run python scripts/gen-api-docs.py --check
 
 lint:
     uv run ruff check .
     uv run ruff format --check .
     uv run python scripts/check-links.py
+    uv run python scripts/gen-contract.py --check
+    uv run python scripts/gen-api-docs.py --check
 
 fmt:
     uv run ruff check --fix .
@@ -110,12 +113,17 @@ demo:
     DP_SHARED_VIEW_SCHEMAS=scratch,risk \
     uv run dp-hub
 
-# Dump the OpenAPI schema. TypeScript generation lands with the frontend.
-gen:
-    @mkdir -p {{WORK}}
-    uv run python -c "import json; from dp_hub.app import create_app; print(json.dumps(create_app().openapi(), indent=2))" > {{WORK}}/openapi.json
-    @echo "wrote {{WORK}}/openapi.json"
-    @echo "note: frontend/ is empty - see docs/ROADMAP.md. TS codegen comes with it."
+# Regenerate the API contract: openapi.json, api.d.ts and docs/API.md.
+# All three are committed, so a clone gets typed without needing Node.
+#   plain: uv run python scripts/gen-contract.py && uv run python scripts/gen-api-docs.py
+contract:
+    uv run python scripts/gen-contract.py
+    uv run python scripts/gen-api-docs.py
+
+# Set up a fresh clone. Plain python, because it has to work before `just` does.
+#   plain: python scripts/bootstrap.py
+bootstrap *ARGS:
+    uv run python scripts/bootstrap.py {{ARGS}}
 
 # --- client ----------------------------------------------------------------
 

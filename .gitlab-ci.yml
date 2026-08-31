@@ -24,6 +24,18 @@ default:
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
     - if: $CI_COMMIT_TAG
 
+# The light install is what README.md's quickstart tells a newcomer to run, and
+# what a frontend-only clone uses. It broke once because two test modules import
+# dagster at module scope; nothing caught it, because every other job syncs the
+# pipelines group. This job is the guard.
+light-install:
+  stage: test
+  <<: *on_changes
+  script:
+    - uv sync
+    - uv run python scripts/check-links.py
+    - uv run pytest -q
+
 test:
   stage: test
   <<: *on_changes
@@ -34,6 +46,9 @@ test:
     # The docs make claims about what exists; these fail when they stop being true.
     - uv run python scripts/check-links.py
     - uv run python scripts/check-status.py
+    # The committed API contract must match the code.
+    - uv run python scripts/gen-contract.py --check
+    - uv run python scripts/gen-api-docs.py --check
     - uv run pytest -q
 
 # Rule 2 of AGENTS.md had no mechanical enforcement: pre-commit is opt-in, so it

@@ -3,7 +3,8 @@
 Canonical context for any AI agent. `CLAUDE.md` and `.github/copilot-instructions.md` point
 here; do not duplicate content into them.
 
-**New here?** Read [`docs/VISION.md`](docs/VISION.md) for what this is and why, then
+**New here?** [`docs/SETUP.md`](docs/SETUP.md) gets a clone running in one command. Then
+[`docs/VISION.md`](docs/VISION.md) for what this is and why, and
 [`docs/ROADMAP.md`](docs/ROADMAP.md) for where it stands and what happens next.
 
 ---
@@ -70,8 +71,14 @@ See [ADR-0008](docs/adr/0008-public-repo-internal-package.md) and
 
 - **Python** is managed by `uv`, 3.12, in a workspace. Add a dependency with
   `uv add --package dp-hub <name>`, never by editing a pyproject by hand.
-- **`just`** is the entry point for everything: `just test`, `just lint`, `just hub`, `just seed`,
-  `just pipeline`. If you add a workflow, add a recipe.
+- **`just` is a convenience, not a requirement.** A locked-down machine may not have it, so
+  every recipe carries its plain equivalent in a comment and `docs/SETUP.md` tabulates them.
+  `python scripts/bootstrap.py` sets up a clone using nothing but `uv`. If you add a
+  workflow, add a recipe *and* keep the plain form working.
+- **The API contract is generated, and committed.** `packages/hub/openapi.json`,
+  `static/api.d.ts` and `docs/API.md` all come from the app via
+  `python scripts/gen-contract.py` and `gen-api-docs.py`. Change a response and regenerate;
+  `--check` runs in lint and CI and will fail otherwise. Never hand-edit the three outputs.
 - **Config comes from the environment**, prefix `DP_`, defined once in
   `dp_core.settings.Settings`. No literal paths, hosts or tokens in code — the same tree has to
   run against a synthetic sample tree and a real `V:` drive.
@@ -89,6 +96,8 @@ See [ADR-0008](docs/adr/0008-public-repo-internal-package.md) and
 | `packages/core/src/dp_core/paths.py` | The writable side (bronze/gold/incidents). |
 | `packages/hub/src/dp_hub/` | FastAPI app. Catalog and query logic ported from `../EN_FE_Int/ParquetHub.py`. |
 | `packages/hub/src/dp_hub/tokens.py` | API tokens — the only way a script authenticates. |
+| `packages/hub/src/dp_hub/schemas.py` | Response models. The API contract lives here. |
+| `packages/hub/src/dp_hub/static/api.js` | The browser client. The only sanctioned way to call the hub from a page. |
 | `packages/pipelines/src/dp_pipelines/` | Dagster assets and folder-change sensors. |
 | `packages/pipelines/src/dp_pipelines/agenda.py` | The operational agenda workbook. Read the header contract before touching it. |
 | `packages/transform/` | dbt project. |
@@ -153,6 +162,18 @@ Each of these cost real debugging time. They are not hypothetical.
 - **Dagster's `+` is one level downstream, not all of it.** dbt's `+model` is unlimited; Dagster's
   `asset+` is a single layer and `asset*` is the whole downstream. A `multi_asset` with
   `can_subset=False` also has to have *all* its keys named in a selection.
+- **Errors come in two shapes.** The app raises `{"error": "..."}` for 400/401/403/500;
+  Starlette answers 404/405/422 itself with `{"detail": ...}`, never touching our handlers.
+  A client that reads only one turns a validation error into "failed with status 422" — the
+  console did exactly that. `api.js` normalises both; use it rather than calling `fetch`.
+- **A `response_model` filters the response.** A field you forget to declare is silently
+  dropped from the wire, not flagged. Catalog tables are a union — file-backed rows have no
+  `owner`/`description`, view-backed ones do — so both are declared optional. Adding a key to
+  a handler without adding it to `schemas.py` means it never reaches the client.
+- **The default `uv sync` has no dagster.** Two test modules import it at module scope, so
+  `tests/conftest.py` skips them via `collect_ignore` when it is absent. Without that,
+  pytest died during collection and the README's own quickstart ran zero tests. CI now has a
+  `light-install` job so it cannot happen again.
 - **An unclaimed distribution name is a dependency-confusion hole.** pip with `extra-index-url`
   queries the public index too and installs the highest version found *anywhere*. `dp-client` is
   already taken on public PyPI. See `packages/client/pyproject.toml`.

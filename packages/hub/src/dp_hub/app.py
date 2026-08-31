@@ -21,8 +21,9 @@ from pathlib import Path
 from typing import Any
 
 import duckdb
-from fastapi import FastAPI, Request
+from fastapi import Depends, FastAPI, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
+from fastapi.security import HTTPBearer
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -34,11 +35,41 @@ from dp_hub.exports import EXPORT_FORMATS, build_export, suggest_name
 from dp_hub.identity import AuthRequired, ScopeRequired, User, resolve_user
 from dp_hub.promote import to_dbt_model
 from dp_hub.query import run_query
+from dp_hub.schemas import (
+    AskResponse,
+    CatalogResponse,
+    DeletedResponse,
+    HealthResponse,
+    IssuedTokenResponse,
+    MeResponse,
+    PromoteResponse,
+    QueryResponse,
+    RevokedResponse,
+    TokenListResponse,
+    ViewListResponse,
+    ViewResponse,
+    error_responses,
+)
 from dp_hub.sqlguard import QueryRejected
 from dp_hub.tokens import TokenError, TokenStore
 from dp_hub.viewstore import StoredView, ViewStore, ViewStoreError
 
 log = logging.getLogger("dp_hub")
+
+# Declarative only. `resolve_user` reads the header itself, and auto_error=False
+# means a missing token still reaches the handler - which matters, because these
+# routes also accept a proxy-supplied identity. Its job is to put `bearerAuth`
+# into the OpenAPI document, so a generated client knows how to authenticate at
+# all. Without it the contract silently omits the only credential the API takes.
+bearer = HTTPBearer(
+    auto_error=False,
+    scheme_name="bearerAuth",
+    description=(
+        "An API token: `Authorization: Bearer dp_<prefix>_<secret>`. Takes precedence over "
+        "the proxy identity header. Behind SSO a browser needs no token."
+    ),
+)
+AUTHENTICATED = [Depends(bearer)]
 
 STATIC_DIR = Path(__file__).parent / "static"
 DEFAULT_FRONTEND_DIST = Path(__file__).resolve().parents[4] / "frontend" / "dist"
@@ -90,6 +121,34 @@ class TokenRequest(BaseModel):
 # --------------------------------------------------------------------------
 # wiring
 # --------------------------------------------------------------------------
+
+
+# A file download, not JSON. Without this the OpenAPI claims an empty JSON body
+# for the endpoint most consumers actually want, and codegen produces nothing
+# usable. The headers matter as much as the body: X-Export-Name is how a browser
+# learns the filename, and both are CORS-exposed (see the route below).
+_EXPORT_200: dict[int | str, dict[str, Any]] = {
+    200: {
+        "description": "The result set as a file, in the requested format.",
+        # Every mime the console can actually ask for, from the one table that
+        # defines them - so a new format cannot appear without appearing here.
+        "content": {
+            mime.split(";")[0]: {"schema": {"type": "string", "format": "binary"}}
+            for _ext, mime, _label, _hint in EXPORT_FORMATS.values()
+        },
+        "headers": {
+            "X-Export-Rows": {"description": "Rows written.", "schema": {"type": "integer"}},
+            "X-Export-Name": {
+                "description": "Suggested filename, derived from the query.",
+                "schema": {"type": "string"},
+            },
+            "Content-Disposition": {
+                "description": 'attachment; filename="..."',
+                "schema": {"type": "string"},
+            },
+        },
+    }
+}
 
 
 def build_roots(settings: Settings) -> list[Root]:
@@ -233,23 +292,28 @@ def _catalog_payload(app: FastAPI) -> dict[str, Any]:
 
 
 def _register_api(app: FastAPI) -> None:
-    @app.get("/healthz", tags=["ops"])
+    @app.get("/healthz", tags=["ops"], response_model=HealthResponse)
     def healthz() -> dict[str, Any]:
         catalog: Catalog = app.state.catalog
         return {"ok": True, "tables": len(catalog.tables), "errors": len(catalog.errors)}
 
-    @app.get("/api/catalog", tags=["catalog"])
+    @app.get("/api/catalog", tags=["catalog"], response_model=CatalogResponse)
     def get_catalog() -> dict[str, Any]:
         """Schemas, tables, columns, limits and available export formats."""
         return _catalog_payload(app)
 
-    @app.post("/api/refresh", tags=["catalog"])
+    @app.post("/api/refresh", tags=["catalog"], response_model=CatalogResponse)
     def refresh_catalog() -> dict[str, Any]:
         """Rescan every root. Picks up new files without a restart."""
         app.state.catalog.refresh()
         return _catalog_payload(app)
 
-    @app.post("/api/query", tags=["query"])
+    @app.post(
+        "/api/query",
+        tags=["query"],
+        response_model=QueryResponse,
+        responses=error_responses(400, 500),
+    )
     def post_query(body: QueryRequest) -> dict[str, Any]:
         """Run one read-only statement and return rows for the grid."""
         settings: Settings = app.state.settings
@@ -257,17 +321,32 @@ def _register_api(app: FastAPI) -> None:
         limit = max(1, min(limit, settings.max_row_limit))
         return run_query(app.state.catalog, body.sql, limit, settings.query_timeout)
 
-    @app.get("/api/export", tags=["query"])
+    @app.get(
+        "/api/export",
+        tags=["query"],
+        response_class=FileResponse,
+        responses={**_EXPORT_200, **error_responses(400, 500)},
+    )
     def get_export(sql: str = "", format: str = "csv") -> Response:
         """Same as the POST, in a shape `curl -G` can drive."""
         return _export(app, sql, format)
 
-    @app.post("/api/export", tags=["query"])
+    @app.post(
+        "/api/export",
+        tags=["query"],
+        response_class=FileResponse,
+        responses={**_EXPORT_200, **error_responses(400, 500)},
+    )
     def post_export(body: ExportRequest) -> Response:
         """Re-run the query server-side and stream the full result to a file."""
         return _export(app, body.sql, body.format)
 
-    @app.post("/api/ask", tags=["assistant"])
+    @app.post(
+        "/api/ask",
+        tags=["assistant"],
+        response_model=AskResponse,
+        responses=error_responses(400),
+    )
     def post_ask(body: AskRequest) -> dict[str, str]:
         """Ask the model for SQL. Schema only is sent; nothing auto-executes."""
         catalog: Catalog = app.state.catalog
@@ -320,6 +399,11 @@ def _cleanup(workdir: Path):
 def _register_ui(app: FastAPI) -> None:
     """Serve the built frontend if there is one, else the original console."""
     settings: Settings = app.state.settings
+    # The shared client and its generated types. Mounted before the frontend so
+    # the catch-all "/" mount below cannot shadow it, and so both the legacy
+    # console and any future build consume exactly one copy of api.js.
+    app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
+
     dist = settings.frontend_dist or DEFAULT_FRONTEND_DIST
     if (dist / "index.html").is_file():
         app.mount("/", StaticFiles(directory=dist, html=True), name="frontend")
@@ -354,7 +438,13 @@ def _known_fqns(app: FastAPI) -> set[str]:
 
 
 def _register_views(app: FastAPI) -> None:
-    @app.get("/api/me", tags=["identity"])
+    @app.get(
+        "/api/me",
+        tags=["identity"],
+        dependencies=AUTHENTICATED,
+        response_model=MeResponse,
+        responses=error_responses(401),
+    )
     def whoami(request: Request) -> dict[str, Any]:
         """Who the proxy says you are, and where you may save views."""
         settings: Settings = app.state.settings
@@ -365,7 +455,13 @@ def _register_views(app: FastAPI) -> None:
             "trusting_header": settings.trust_user_header,
         }
 
-    @app.get("/api/views", tags=["views"])
+    @app.get(
+        "/api/views",
+        tags=["views"],
+        response_model=ViewListResponse,
+        dependencies=AUTHENTICATED,
+        responses=error_responses(401),
+    )
     def list_views(request: Request) -> dict[str, Any]:
         store = _require_views(app)
         user = resolve_user(request, app.state.settings, app.state.tokens)
@@ -378,7 +474,12 @@ def _register_views(app: FastAPI) -> None:
             out.append(body)
         return {"views": out, "writable_schemas": list(user.writable_schemas)}
 
-    @app.get("/api/views/{schema}/{name}", tags=["views"])
+    @app.get(
+        "/api/views/{schema}/{name}",
+        tags=["views"],
+        response_model=ViewResponse,
+        responses=error_responses(400),
+    )
     def get_view(schema: str, name: str) -> dict[str, Any]:
         store = _require_views(app)
         view = store.get(schema, name)
@@ -386,7 +487,14 @@ def _register_views(app: FastAPI) -> None:
             raise ViewStoreError(f"No view called {schema}.{name}.")
         return view.as_json()
 
-    @app.post("/api/views", tags=["views"], status_code=201)
+    @app.post(
+        "/api/views",
+        tags=["views"],
+        status_code=201,
+        response_model=ViewResponse,
+        dependencies=AUTHENTICATED,
+        responses=error_responses(400, 401, 403),
+    )
     def create_view(body: ViewRequest, request: Request) -> dict[str, Any]:
         """Save a view. The SQL is validated, stored, and registered - never materialised."""
         settings: Settings = app.state.settings
@@ -429,7 +537,13 @@ def _register_views(app: FastAPI) -> None:
         app.state.catalog.refresh()
         return stored.as_json()
 
-    @app.delete("/api/views/{schema}/{name}", tags=["views"])
+    @app.delete(
+        "/api/views/{schema}/{name}",
+        tags=["views"],
+        response_model=DeletedResponse,
+        dependencies=AUTHENTICATED,
+        responses=error_responses(400, 401, 403),
+    )
     def delete_view(schema: str, name: str, request: Request) -> dict[str, Any]:
         store = _require_views(app)
         user = resolve_user(request, app.state.settings, app.state.tokens)
@@ -446,7 +560,12 @@ def _register_views(app: FastAPI) -> None:
         app.state.catalog.refresh()
         return {"deleted": view.fqn}
 
-    @app.post("/api/views/{schema}/{name}/promote", tags=["views"])
+    @app.post(
+        "/api/views/{schema}/{name}/promote",
+        tags=["views"],
+        response_model=PromoteResponse,
+        responses=error_responses(400),
+    )
     def promote_view(schema: str, name: str, body: PromoteRequest | None = None) -> dict[str, Any]:
         """Rewrite a saved view as a dbt model, ready for review.
 
@@ -508,7 +627,13 @@ def _require_write(user: User, action: str) -> None:
 
 
 def _register_tokens(app: FastAPI) -> None:
-    @app.get("/api/tokens", tags=["tokens"])
+    @app.get(
+        "/api/tokens",
+        tags=["tokens"],
+        response_model=TokenListResponse,
+        dependencies=AUTHENTICATED,
+        responses=error_responses(400, 401),
+    )
     def list_tokens(request: Request) -> dict[str, Any]:
         """Your own tokens. Admins see everyone's. Secrets are never returned."""
         store = _require_tokens(app)
@@ -519,7 +644,14 @@ def _register_tokens(app: FastAPI) -> None:
             "may_issue": user.may_issue_tokens(),
         }
 
-    @app.post("/api/tokens", tags=["tokens"], status_code=201)
+    @app.post(
+        "/api/tokens",
+        tags=["tokens"],
+        status_code=201,
+        response_model=IssuedTokenResponse,
+        dependencies=AUTHENTICATED,
+        responses=error_responses(400, 401),
+    )
     def create_token(body: TokenRequest, request: Request) -> dict[str, Any]:
         """Mint a token. The secret is in this response and nowhere else.
 
@@ -547,7 +679,13 @@ def _register_tokens(app: FastAPI) -> None:
         )
         return issued.as_json()
 
-    @app.delete("/api/tokens/{prefix}", tags=["tokens"])
+    @app.delete(
+        "/api/tokens/{prefix}",
+        tags=["tokens"],
+        response_model=RevokedResponse,
+        dependencies=AUTHENTICATED,
+        responses=error_responses(400, 401),
+    )
     def revoke_token(prefix: str, request: Request) -> dict[str, Any]:
         """Revoke a token. The record is kept so the audit trail survives."""
         store = _require_tokens(app)

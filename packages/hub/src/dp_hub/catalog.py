@@ -29,7 +29,7 @@ from typing import Any
 
 import duckdb
 
-from dp_hub.sqlguard import quote, slug
+from dp_hub.sqlguard import quote, slug, type_family
 
 log = logging.getLogger("dp_hub.catalog")
 
@@ -285,7 +285,10 @@ class Catalog:
                             "relpath": str(path.relative_to(root.path)),
                             "bytes": self._size_of(path),
                             "rows": int(rows),
-                            "columns": [{"name": c[0], "type": c[1]} for c in cols],
+                            "columns": [
+                                {"name": c[0], "type": c[1], "family": type_family(c[1])}
+                                for c in cols
+                            ],
                         }
                     )
                 if self.on_register is not None:
