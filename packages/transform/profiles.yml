@@ -1,0 +1,11 @@
+# Committed deliberately: no credentials here, only environment lookups.
+dp_transform:
+  target: dev
+  outputs:
+    dev:
+      type: duckdb
+      path: "{{ env_var('DP_WAREHOUSE') }}"
+      threads: 4
+      # Where `materialized: external` models land. The hub's catalog scans
+      # this folder, so a mart becomes queryable the moment dbt writes it.
+      external_root: "{{ env_var('DP_GOLD_DIR') }}"

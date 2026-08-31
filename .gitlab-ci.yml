@@ -1,0 +1,66 @@
+# GitLab CI. The repo lives on public GitHub; work GitLab mirrors it and runs
+# this, so the source stays open while the package stays internal.
+#
+# The client contains no data - it is an HTTP wrapper - so publishing its source
+# openly leaks nothing. Access control lives in the token and the network.
+
+stages: [test, publish]
+
+variables:
+  UV_VERSION: "0.12.6"
+  # Keep uv's cache inside the project so GitLab can cache it between runs.
+  UV_CACHE_DIR: "$CI_PROJECT_DIR/.uv-cache"
+
+default:
+  image: ghcr.io/astral-sh/uv:$UV_VERSION-python3.12-bookworm-slim
+  cache:
+    key:
+      files: [uv.lock]
+    paths: [.uv-cache]
+
+.on_changes: &on_changes
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+    - if: $CI_COMMIT_TAG
+
+test:
+  stage: test
+  <<: *on_changes
+  script:
+    - uv sync --group pipelines
+    - uv run ruff check .
+    - uv run ruff format --check .
+    # The docs make claims about what exists; these fail when they stop being true.
+    - uv run python scripts/check-links.py
+    - uv run python scripts/check-status.py
+    - uv run pytest -q
+
+# Rule 2 of AGENTS.md had no mechanical enforcement: pre-commit is opt-in, so it
+# only runs on a machine where someone remembered `pre-commit install`. This
+# runs it for everyone, on every change, installed or not.
+secrets:
+  stage: test
+  <<: *on_changes
+  script:
+    - uv tool run pre-commit run --all-files --show-diff-on-failure
+
+# Tag `client-v0.1.0` to publish. GitLab refuses to overwrite an existing
+# version, so every publish needs a version bump in
+# packages/client/pyproject.toml - a re-run of the same tag will fail, loudly,
+# which is the behaviour you want.
+publish-client:
+  stage: publish
+  script:
+    - uv build --package data-platform-client --out-dir dist
+    - |
+      uv publish \
+        --publish-url "${CI_API_V4_URL}/projects/${CI_PROJECT_ID}/packages/pypi" \
+        --username gitlab-ci-token \
+        --password "${CI_JOB_TOKEN}" \
+        dist/*
+  artifacts:
+    paths: [dist/]
+    expire_in: 30 days
+  rules:
+    - if: $CI_COMMIT_TAG =~ /^client-v/

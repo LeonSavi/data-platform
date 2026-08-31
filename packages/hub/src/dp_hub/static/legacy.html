@@ -1,0 +1,596 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Parquet Hub</title>
+<style>
+:root{
+  --paper:#E7EAEE; --surface:#FFFFFF; --sunk:#F3F5F7;
+  --ink:#0F1419; --muted:#5D6975; --faint:#8B97A3;
+  --rule:#D2D8DE; --rule-strong:#B8C1CA;
+  --signal:#3B34C9; --signal-soft:#EDECFB;
+  --ochre:#8A5A00; --good:#0E6B4B; --bad:#A8201A;
+  --t-num:#3B34C9; --t-txt:#0B6E7F; --t-time:#8A5A00; --t-bool:#7A2AA0; --t-other:#5D6975;
+  --mono:ui-monospace,"JetBrains Mono","Cascadia Mono","SFMono-Regular",Menlo,Consolas,monospace;
+  --sans:ui-sans-serif,"Inter","Segoe UI",system-ui,-apple-system,sans-serif;
+  --rail:264px;
+}
+*{box-sizing:border-box}
+html,body{height:100%}
+body{
+  margin:0;background:var(--paper);color:var(--ink);
+  font:400 13px/1.5 var(--mono);
+  -webkit-font-smoothing:antialiased;
+  font-variant-numeric:tabular-nums;
+}
+button,input,textarea{font:inherit;color:inherit}
+::selection{background:var(--signal);color:#fff}
+
+/* ---------- shell ---------- */
+.shell{display:grid;grid-template-rows:auto 1fr;height:100dvh}
+.top{
+  display:flex;align-items:baseline;gap:18px;flex-wrap:wrap;
+  padding:11px 18px;background:var(--ink);color:#F4F6F8;
+}
+.brand{font-weight:600;letter-spacing:.14em;text-transform:uppercase;font-size:12px}
+.brand span{color:#8FA0FF}
+.top .path{color:#9AA6B2;font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.top .spacer{flex:1}
+.stat{color:#9AA6B2;font-size:12px}
+.stat b{color:#F4F6F8;font-weight:500}
+.linkish{
+  background:none;border:0;color:#8FA0FF;cursor:pointer;padding:2px 0;
+  border-bottom:1px solid transparent;font-size:12px;
+}
+.linkish:hover{border-bottom-color:#8FA0FF}
+.linkish:disabled{color:#5E6976;cursor:default}
+
+.body{display:grid;grid-template-columns:var(--rail) 1fr;min-height:0}
+
+/* ---------- rail: the signature. every table drawn as its columns ---------- */
+.rail{
+  background:var(--surface);border-right:1px solid var(--rule);
+  overflow:auto;padding-bottom:32px;
+}
+.filter{position:sticky;top:0;background:var(--surface);padding:10px;border-bottom:1px solid var(--rule);z-index:2}
+.filter input{
+  width:100%;padding:7px 9px;background:var(--sunk);
+  border:1px solid var(--rule);border-radius:2px;outline:none;
+}
+.filter input:focus{border-color:var(--signal);box-shadow:0 0 0 3px var(--signal-soft)}
+.schema{padding:14px 10px 2px}
+.schema h2{
+  margin:0 0 6px;font-size:10px;letter-spacing:.18em;text-transform:uppercase;
+  color:var(--faint);font-weight:600;
+}
+.tbl{
+  width:100%;text-align:left;background:none;border:0;cursor:pointer;
+  padding:7px 8px;border-radius:2px;display:block;border-left:2px solid transparent;
+}
+.tbl:hover{background:var(--sunk)}
+.tbl[aria-expanded=true]{background:var(--signal-soft);border-left-color:var(--signal)}
+.tbl .name{display:flex;justify-content:space-between;gap:8px;align-items:baseline}
+.tbl .name b{font-weight:500}
+.tbl .name em{font-style:normal;color:var(--faint);font-size:11px}
+/* the column-stripe stack: one tick per column, coloured by type */
+.stripes{display:flex;gap:1.5px;margin-top:7px;height:4px;overflow:hidden}
+.stripes i{flex:0 1 9px;min-width:2px;background:var(--t-other);opacity:.55;border-radius:.5px}
+.tbl[aria-expanded=true] .stripes i{opacity:.85}
+.f-num{background:var(--t-num)!important}.f-txt{background:var(--t-txt)!important}
+.f-time{background:var(--t-time)!important}.f-bool{background:var(--t-bool)!important}
+.cols{display:none;padding:2px 0 10px 10px;border-left:1px solid var(--rule);margin:2px 0 4px 8px}
+.cols.open{display:block}
+.col{
+  display:flex;gap:8px;align-items:baseline;width:100%;text-align:left;
+  background:none;border:0;padding:3px 6px;cursor:pointer;border-radius:2px;
+}
+.col:hover{background:var(--signal-soft)}
+.col .dot{width:6px;height:6px;border-radius:1px;flex:none;background:var(--t-other)}
+.col .cn{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.col .ct{color:var(--faint);font-size:10.5px;text-transform:lowercase}
+
+/* ---------- work area ---------- */
+.work{display:grid;grid-template-rows:auto auto auto minmax(0,1fr);min-width:0;min-height:0}
+.editor-wrap{background:var(--surface);border-bottom:1px solid var(--rule);position:relative}
+textarea#sql{
+  width:100%;height:126px;min-height:96px;max-height:46vh;resize:vertical;display:block;
+  overflow:auto;
+  padding:14px 16px;border:0;outline:none;background:var(--surface);
+  line-height:1.65;tab-size:2;
+}
+textarea#sql:focus{background:#FDFDFF}
+.bar{
+  display:flex;gap:10px;align-items:center;flex-wrap:wrap;
+  padding:9px 16px;background:var(--surface);border-bottom:1px solid var(--rule);
+}
+.btn{
+  border:1px solid var(--rule-strong);background:var(--surface);border-radius:2px;
+  padding:6px 12px;cursor:pointer;
+}
+.btn:hover{border-color:var(--ink)}
+.btn:focus-visible,.tbl:focus-visible,.col:focus-visible,.linkish:focus-visible{
+  outline:2px solid var(--signal);outline-offset:2px}
+.btn.primary{background:var(--signal);border-color:var(--signal);color:#fff;font-weight:500}
+.btn.primary:hover{background:#2E28A8;border-color:#2E28A8}
+.btn[disabled]{opacity:.5;cursor:default}
+.btn kbd{font:inherit;opacity:.65;margin-left:6px}
+.bar .spacer{flex:1}
+.pop{position:relative}
+.menu{
+  position:absolute;top:calc(100% + 6px);left:0;z-index:30;min-width:296px;
+  background:var(--surface);border:1px solid var(--rule-strong);border-radius:2px;
+  box-shadow:0 10px 30px rgba(15,20,25,.14);padding:4px;
+}
+.menu[hidden]{display:none}
+.menu h4{
+  margin:6px 8px 4px;font-size:10px;letter-spacing:.16em;text-transform:uppercase;
+  color:var(--faint);font-weight:600;
+}
+.menu button{
+  display:block;width:100%;text-align:left;background:none;border:0;cursor:pointer;
+  padding:7px 9px;border-radius:2px;
+}
+.menu button:hover{background:var(--signal-soft)}
+.menu button b{font-weight:500;display:block}
+.menu button span{color:var(--muted);font-size:11px;white-space:nowrap}
+.menu button i{font-style:normal;color:var(--faint);font-size:11px;float:right;margin-left:10px}
+.menu .empty{padding:10px 9px;color:var(--muted);font-size:12px}
+.busy{color:var(--ochre)}
+.meta{color:var(--muted);font-size:12px}
+.meta .warn{color:var(--ochre)}
+
+.out{overflow:auto;min-height:0;background:var(--surface)}
+table{border-collapse:separate;border-spacing:0;width:max-content;min-width:100%}
+thead th{
+  position:sticky;top:0;z-index:1;background:var(--sunk);text-align:left;
+  padding:7px 12px;border-bottom:1px solid var(--rule-strong);white-space:nowrap;
+  font-weight:500;box-shadow:0 1px 0 var(--rule-strong);
+}
+thead th .ct{display:block;font-size:10px;color:var(--faint);letter-spacing:.06em;text-transform:lowercase;font-weight:400}
+tbody td{padding:5px 12px;border-bottom:1px solid var(--rule);white-space:nowrap;max-width:460px;overflow:hidden;text-overflow:ellipsis}
+tbody tr:hover td{background:var(--sunk)}
+td.num{text-align:right}
+td.null{color:var(--faint);font-style:italic}
+.rownum{color:var(--faint);text-align:right;width:1px;white-space:nowrap;background:var(--surface);position:sticky;left:0;border-right:1px solid var(--rule)}
+thead .rownum{background:var(--sunk)}
+
+.notice{padding:16px 18px;color:var(--muted);max-width:62ch;font-family:var(--sans)}
+.notice.err{color:var(--bad);border-left:2px solid var(--bad);background:#FEF6F5;font-family:var(--mono)}
+.notice h3{margin:0 0 6px;font-size:13px;font-family:var(--mono);color:var(--ink)}
+.notice code{background:var(--sunk);padding:1px 5px;border-radius:2px;font-family:var(--mono)}
+
+/* ---------- assistant ---------- */
+.ask{background:var(--ink);color:#E9EDF2;padding:12px 16px;display:none}
+.ask.open{display:block}
+.ask .row{display:flex;gap:8px;align-items:center}
+.ask input{
+  flex:1;padding:8px 10px;background:#1B2229;border:1px solid #2C353E;
+  border-radius:2px;outline:none;color:#E9EDF2;
+}
+.ask input:focus{border-color:#8FA0FF}
+.ask input::placeholder{color:#6C7884}
+.ask .btn{background:#1B2229;border-color:#39434D;color:#E9EDF2}
+.ask .btn:hover{border-color:#8FA0FF}
+.ask .hint{margin-top:8px;color:#93A0AD;font-size:11.5px}
+.ask .hint b{color:#C7D0DA;font-weight:400}
+.ask .draft{margin-top:10px;border:1px solid #2C353E;border-radius:2px;overflow:hidden}
+.ask .draft pre{margin:0;padding:10px 12px;background:#141A20;overflow:auto;white-space:pre-wrap}
+.ask .draft .acts{display:flex;gap:8px;padding:8px 10px;background:#1B2229;border-top:1px solid #2C353E;align-items:center}
+.ask .draft .note{flex:1;color:#93A0AD;font-size:11.5px}
+.spin{display:inline-block;width:9px;color:#8FA0FF}
+
+@media (max-width:860px){
+  .body{grid-template-columns:1fr}
+  .rail{position:fixed;inset:0 auto 0 0;width:86vw;max-width:330px;z-index:20;
+        transform:translateX(-102%);transition:transform .18s ease;box-shadow:0 0 40px rgba(0,0,0,.2)}
+  .rail.show{transform:none}
+  .railtoggle{display:inline-block!important}
+}
+.railtoggle{display:none}
+@media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+</style>
+</head>
+<body>
+<div class="shell">
+  <header class="top">
+    <button class="linkish railtoggle" id="railToggle">tables</button>
+    <div class="brand">Parquet<span>Hub</span></div>
+    <div class="path" id="dataDir">scanning…</div>
+    <div class="spacer"></div>
+    <div class="stat" id="counts"></div>
+    <button class="linkish" id="refresh">rescan folder</button>
+  </header>
+
+  <div class="body">
+    <nav class="rail" id="rail" aria-label="Tables">
+      <div class="filter"><input id="filter" placeholder="filter tables and columns" autocomplete="off"></div>
+      <div id="tree"></div>
+    </nav>
+
+    <main class="work">
+      <div class="editor-wrap">
+        <textarea id="sql" spellcheck="false" placeholder="SELECT * FROM schema.table LIMIT 100"></textarea>
+      </div>
+
+      <div class="bar">
+        <button class="btn primary" id="run" title="Runs the whole query, or just the highlighted part">Run<kbd>⌘⏎</kbd></button>
+        <button class="btn" id="askToggle">Ask</button>
+        <span class="pop">
+          <button class="btn" id="download" aria-haspopup="true" aria-expanded="false">Download ▾</button>
+          <div class="menu" id="dlMenu" hidden role="menu"><h4>Download result as</h4><div id="dlList"></div></div>
+        </span>
+        <button class="btn" id="copy">Copy</button>
+        <span class="pop">
+          <button class="btn" id="recent" aria-haspopup="true" aria-expanded="false">Recent ▾</button>
+          <div class="menu" id="recentMenu" hidden role="menu"><h4>Recent queries</h4><div id="recentList"></div></div>
+        </span>
+        <div class="spacer"></div>
+        <div class="meta" id="meta"></div>
+      </div>
+
+      <div class="ask" id="ask">
+        <div class="row">
+          <input id="question" placeholder="e.g. top 20 issuers by weight in the latest review" autocomplete="off">
+          <button class="btn" id="askGo">Write SQL</button>
+        </div>
+        <div class="hint" id="askHint"></div>
+        <div class="draft" id="draft" hidden>
+          <pre id="draftSql"></pre>
+          <div class="acts">
+            <div class="note" id="draftNote"></div>
+            <button class="btn" id="useDraft">Put in editor</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="out" id="out">
+        <div class="notice">Loading the catalog…</div>
+      </div>
+    </main>
+  </div>
+</div>
+
+<script>
+const $ = s => document.querySelector(s);
+let CAT = null, LIMIT = 1000, LAST = null;
+
+/* If you highlight part of the query, only that part runs - same as any SQL console. */
+function activeSql() {
+  const ta = $("#sql");
+  const picked = ta.value.slice(ta.selectionStart, ta.selectionEnd).trim();
+  return picked || ta.value;
+}
+
+const fmtBytes = n => {
+  const u = ["B","KB","MB","GB","TB"]; let i = 0;
+  while (n >= 1024 && i < u.length-1) { n /= 1024; i++; }
+  return (i ? n.toFixed(1) : n) + " " + u[i];
+};
+const fmtNum = n => n.toLocaleString("en-US");
+const plural = (n, word) => `${fmtNum(n)} ${word}${n === 1 ? "" : "s"}`;
+
+async function api(path, opts) {
+  const res = await fetch(path, opts);
+  const data = await res.json().catch(() => ({error: "The server sent something unreadable."}));
+  if (!res.ok) throw new Error(data.error || ("Request failed with status " + res.status));
+  return data;
+}
+
+/* ---------- catalog ---------- */
+async function loadCatalog(rescan) {
+  $("#counts").textContent = rescan ? "rescanning…" : "";
+  try {
+    CAT = rescan ? await api("/api/refresh", {method:"POST"}) : await api("/api/catalog");
+  } catch (e) { showError(e.message); return; }
+  LIMIT = (CAT.limits && CAT.limits.row_limit) || 1000;
+  $("#dataDir").textContent = (CAT.roots || []).map(r => r.name).join(" \u00b7 ") || "no roots";
+  $("#counts").innerHTML = `<b>${CAT.table_count}</b> tables · <b>${fmtNum(CAT.row_count)}</b> rows · <b>${fmtBytes(CAT.byte_count)}</b>`;
+  $("#askHint").innerHTML = CAT.assistant.configured
+    ? `Reads your schema, writes a query, hands it back for you to check. Model: <b>${CAT.assistant.model}</b>`
+    : `No model connected. Start the server with <b>DP_LLM_BASE</b> and <b>DP_LLM_MODEL</b> set to reach a local Ollama or vLLM endpoint.`;
+  drawTree();
+  drawFormats();
+  if (!CAT.table_count) {
+    const rootList = (CAT.roots || []).map(r => `<code>${r.path}</code>${r.present ? "" : " (missing)"}`).join(", ") || "no roots configured";
+    showNotice(`<h3>Nothing to query yet</h3><p>No Parquet files under ${rootList}. Drop some in and hit <b>rescan folder</b>.</p>`);
+  } else if (!$("#sql").value) {
+    const t = CAT.schemas[0].tables[0];
+    $("#sql").value = `SELECT *\nFROM ${t.fqn}\nLIMIT 100`;
+    autoGrow();
+    showNotice(`<h3>Ready</h3><p>Pick a table on the left, or run the query above. Click a column name to drop it into the editor at the cursor.</p>`);
+  }
+  if (CAT.errors && CAT.errors.length) {
+    console.warn("Skipped files:", CAT.errors);
+    $("#counts").innerHTML += ` · <b style="color:#FFC06B">${CAT.errors.length} skipped</b>`;
+  }
+}
+
+function drawTree() {
+  const q = $("#filter").value.trim().toLowerCase();
+  const tree = $("#tree");
+  tree.innerHTML = "";
+  let shown = 0;
+  for (const sch of CAT.schemas) {
+    const tables = sch.tables.filter(t => !q
+      || t.fqn.toLowerCase().includes(q)
+      || t.columns.some(c => c.name.toLowerCase().includes(q)));
+    if (!tables.length) continue;
+    shown += tables.length;
+    const box = document.createElement("section");
+    box.className = "schema";
+    box.innerHTML = `<h2>${sch.name}</h2>`;
+    for (const t of tables) {
+      const btn = document.createElement("button");
+      btn.className = "tbl";
+      btn.setAttribute("aria-expanded", "false");
+      btn.innerHTML =
+        `<span class="name"><b>${t.table}</b><em>${fmtNum(t.rows)}</em></span>
+         <span class="stripes">${t.columns.slice(0,64).map(c=>`<i class="f-${fam(c.type)}"></i>`).join("")}</span>`;
+      btn.title = `${t.relpath} · ${t.columns.length} columns · ${fmtBytes(t.bytes)}`;
+      const cols = document.createElement("div");
+      cols.className = "cols";
+      for (const c of t.columns) {
+        const cb = document.createElement("button");
+        cb.className = "col";
+        cb.innerHTML = `<span class="dot f-${fam(c.type)}"></span><span class="cn">${c.name}</span><span class="ct">${c.type.toLowerCase()}</span>`;
+        cb.onclick = ev => { ev.stopPropagation(); insertAtCursor(needsQuote(c.name) ? `"${c.name}"` : c.name); };
+        cols.appendChild(cb);
+      }
+      btn.onclick = () => {
+        const open = btn.getAttribute("aria-expanded") === "true";
+        document.querySelectorAll(".tbl").forEach(b => b.setAttribute("aria-expanded","false"));
+        document.querySelectorAll(".cols").forEach(c => c.classList.remove("open"));
+        if (!open) {
+          btn.setAttribute("aria-expanded","true");
+          cols.classList.add("open");
+          $("#sql").value = `SELECT *\nFROM ${t.fqn}\nLIMIT 100`;
+          autoGrow();
+          if (window.innerWidth <= 860) $("#rail").classList.remove("show");
+          run();
+        }
+      };
+      box.appendChild(btn); box.appendChild(cols);
+    }
+    tree.appendChild(box);
+  }
+  if (!shown) tree.innerHTML = `<div class="notice">Nothing matches “${q}”.</div>`;
+}
+
+const fam = t => {
+  const u = t.toUpperCase();
+  if (u.endsWith("[]") || /^(STRUCT|MAP|LIST|UNION|BLOB|JSON)/.test(u)) return "other";
+  if (u.startsWith("BOOL")) return "bool";
+  if (/^(DATE|TIME|INTERVAL)/.test(u)) return "time";
+  if (/(INT|DEC|DOUBLE|FLOAT|REAL|NUMERIC|HUGEINT)/.test(u)) return "num";
+  if (/^(VARCHAR|STRING|UUID)/.test(u)) return "txt";
+  return "other";
+};
+const needsQuote = n => !/^[a-z_][a-z0-9_]*$/.test(n);
+
+function autoGrow() {
+  const ta = $("#sql");
+  ta.style.height = "auto";
+  ta.style.height = Math.min(Math.max(ta.scrollHeight + 2, 96), window.innerHeight * 0.46) + "px";
+}
+
+function insertAtCursor(text) {
+  const ta = $("#sql"), s = ta.selectionStart, e = ta.selectionEnd;
+  ta.value = ta.value.slice(0, s) + text + ta.value.slice(e);
+  ta.selectionStart = ta.selectionEnd = s + text.length;
+  autoGrow(); ta.focus();
+}
+
+/* ---------- query ---------- */
+function showNotice(html, cls) {
+  $("#out").innerHTML = `<div class="notice ${cls||""}">${html}</div>`;
+}
+function showError(msg) { showNotice(`<h3>That query didn’t run</h3><div>${escapeHtml(msg)}</div>`, "err"); }
+// Also used inside title="..." attributes, so quotes must be escaped - a value
+// containing one would otherwise close the attribute and the rest would be
+// parsed as markup.
+const escapeHtml = s => String(s).replace(/[&<>"']/g, c =>
+  ({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;"}[c]));
+// DuckDB STRUCT and MAP values arrive as objects; String(v) would render them
+// as "[object Object]".
+const cellText = v => (v !== null && typeof v === "object") ? JSON.stringify(v) : String(v);
+
+async function run() {
+  const sql = activeSql();
+  if (!sql.trim()) return;
+  const partial = sql !== $("#sql").value;
+  $("#run").disabled = true;
+  $("#meta").innerHTML = `<span class="busy">running${partial ? " selection" : ""}…</span>`;
+  const t0 = performance.now();
+  try {
+    const r = await api("/api/query", {
+      method: "POST",
+      headers: {"Content-Type":"application/json"},
+      body: JSON.stringify({sql, limit: LIMIT}),
+    });
+    LAST = r;
+    remember(sql);
+    renderRows(r);
+    const wall = Math.round(performance.now() - t0);
+    $("#meta").innerHTML = `${partial ? "selection · " : ""}${plural(r.row_count, "row")} · ${r.elapsed_ms} ms engine · ${wall} ms round trip`
+      + (r.truncated ? ` · <span class="warn">stopped at ${fmtNum(LIMIT)} — add a LIMIT or aggregate to see the rest</span>` : "");
+  } catch (e) {
+    LAST = null;
+    showError(e.message);
+    $("#meta").textContent = "";
+  } finally {
+    $("#run").disabled = false;
+  }
+}
+
+function renderRows(r) {
+  if (!r.columns.length) { showNotice("<h3>Done</h3><p>That statement returned no columns.</p>"); return; }
+  if (!r.rows.length) { showNotice("<h3>No rows</h3><p>The query is valid but nothing matched. Loosen a filter and run it again.</p>"); return; }
+  const head = `<tr><th class="rownum">#</th>` + r.columns.map(c =>
+    `<th>${escapeHtml(c.name)}<span class="ct">${escapeHtml(c.type.toLowerCase())}</span></th>`).join("") + "</tr>";
+  const body = r.rows.map((row, i) => `<tr><td class="rownum">${i+1}</td>` + row.map((v, j) => {
+    if (v === null) return `<td class="null">null</td>`;
+    const num = r.columns[j].family === "num";
+    const text = cellText(v);
+    return `<td class="${num ? "num" : ""}" title="${escapeHtml(text)}">${escapeHtml(text)}</td>`;
+  }).join("") + "</tr>").join("");
+  $("#out").innerHTML = `<table><thead>${head}</thead><tbody>${body}</tbody></table>`;
+  $("#out").scrollTop = 0;
+}
+
+/* ---------- assistant ---------- */
+async function ask() {
+  const question = $("#question").value.trim();
+  if (!question) return;
+  $("#askGo").disabled = true;
+  $("#draft").hidden = true;
+  $("#askHint").innerHTML = `<span class="spin">▍</span> writing SQL…`;
+  try {
+    const r = await api("/api/ask", {
+      method: "POST",
+      headers: {"Content-Type":"application/json"},
+      body: JSON.stringify({question, sql: $("#sql").value}),
+    });
+    $("#draftSql").textContent = r.sql;
+    $("#draftNote").textContent = r.note || "Check it before running.";
+    $("#draft").hidden = false;
+    $("#askHint").innerHTML = `Read it before you run it — the model can misread a column.`;
+  } catch (e) {
+    $("#askHint").innerHTML = `<b style="color:#FF9E9E">${escapeHtml(e.message)}</b>`;
+  } finally {
+    $("#askGo").disabled = false;
+  }
+}
+
+/* ---------- download, copy, history ---------- */
+function drawFormats() {
+  const list = $("#dlList");
+  list.innerHTML = "";
+  for (const f of CAT.formats) {
+    const b = document.createElement("button");
+    b.setAttribute("role", "menuitem");
+    b.innerHTML = `<b>${f.label}<i>.${f.ext}</i></b><span>${f.hint}</span>`;
+    b.onclick = () => { closeMenus(); download(f.id, f.label); };
+    list.appendChild(b);
+  }
+}
+
+async function download(fmt, label) {
+  const sql = activeSql();
+  if (!sql.trim()) return;
+  const btn = $("#download");
+  btn.disabled = true;
+  $("#meta").innerHTML = `<span class="busy">writing ${label}…</span>`;
+  try {
+    const res = await fetch("/api/export", {
+      method: "POST",
+      headers: {"Content-Type":"application/json"},
+      body: JSON.stringify({sql, format: fmt}),
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.error || ("Export failed with status " + res.status));
+    }
+    const name = res.headers.get("X-Export-Name") || ("query." + fmt);
+    const rows = res.headers.get("X-Export-Rows");
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 4000);
+    $("#meta").innerHTML = `${name} · ${plural(+rows, "row")} · ${fmtBytes(blob.size)}`;
+  } catch (e) {
+    showError(e.message);
+    $("#meta").textContent = "";
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+async function copyResult() {
+  if (!LAST) return;
+  const head = LAST.columns.map(c => c.name).join("\t");
+  const body = LAST.rows.map(r => r.map(v => v === null ? "" : String(v)).join("\t")).join("\n");
+  try {
+    await navigator.clipboard.writeText(head + "\n" + body);
+    $("#meta").textContent = `${plural(LAST.row_count, "row")} copied — paste straight into Excel`;
+  } catch (e) {
+    showError("The browser blocked the clipboard. Use Download ▸ TSV instead.");
+  }
+}
+
+const HISTORY_KEY = "parquet-hub.history";
+function history() {
+  try { return JSON.parse(localStorage.getItem(HISTORY_KEY)) || []; } catch (e) { return []; }
+}
+function remember(sql) {
+  const trimmed = sql.trim();
+  if (!trimmed) return;
+  const kept = [{sql: trimmed, at: Date.now()}, ...history().filter(h => h.sql !== trimmed)].slice(0, 25);
+  try { localStorage.setItem(HISTORY_KEY, JSON.stringify(kept)); } catch (e) { /* private mode */ }
+}
+function drawHistory() {
+  const list = $("#recentList");
+  const items = history();
+  list.innerHTML = "";
+  if (!items.length) {
+    list.innerHTML = `<div class="empty">Queries you run land here, newest first.</div>`;
+    return;
+  }
+  for (const h of items) {
+    const b = document.createElement("button");
+    b.setAttribute("role", "menuitem");
+    const first = h.sql.replace(/\s+/g, " ").slice(0, 58);
+    b.innerHTML = `<b>${escapeHtml(first)}${h.sql.length > 58 ? "…" : ""}</b><span>${ago(h.at)}</span>`;
+    b.title = h.sql;
+    b.onclick = () => { closeMenus(); $("#sql").value = h.sql; autoGrow(); $("#sql").focus(); };
+    list.appendChild(b);
+  }
+}
+function ago(ts) {
+  const s = (Date.now() - ts) / 1000;
+  if (s < 90) return "just now";
+  if (s < 5400) return Math.round(s / 60) + " min ago";
+  if (s < 86400) return Math.round(s / 3600) + " h ago";
+  return new Date(ts).toLocaleDateString();
+}
+
+function closeMenus() {
+  document.querySelectorAll(".menu").forEach(m => m.hidden = true);
+  document.querySelectorAll("[aria-haspopup]").forEach(b => b.setAttribute("aria-expanded", "false"));
+}
+function toggleMenu(btn, menu, before) {
+  const open = !menu.hidden;
+  closeMenus();
+  if (!open) { if (before) before(); menu.hidden = false; btn.setAttribute("aria-expanded", "true"); }
+}
+
+/* ---------- wiring ---------- */
+$("#run").onclick = run;
+$("#refresh").onclick = () => loadCatalog(true);
+$("#filter").oninput = () => CAT && drawTree();
+$("#askToggle").onclick = () => { $("#ask").classList.toggle("open"); if ($("#ask").classList.contains("open")) $("#question").focus(); };
+$("#askGo").onclick = ask;
+$("#question").onkeydown = e => { if (e.key === "Enter") ask(); };
+$("#useDraft").onclick = () => { $("#sql").value = $("#draftSql").textContent; autoGrow(); $("#ask").classList.remove("open"); $("#sql").focus(); };
+$("#download").onclick = e => { e.stopPropagation(); toggleMenu($("#download"), $("#dlMenu")); };
+$("#recent").onclick = e => { e.stopPropagation(); toggleMenu($("#recent"), $("#recentMenu"), drawHistory); };
+$("#copy").onclick = copyResult;
+$("#railToggle").onclick = () => $("#rail").classList.toggle("show");
+document.addEventListener("click", closeMenus);
+document.querySelectorAll(".menu").forEach(m => m.addEventListener("click", e => e.stopPropagation()));
+$("#sql").addEventListener("input", autoGrow);
+$("#sql").addEventListener("keydown", e => {
+  if ((e.metaKey || e.ctrlKey) && e.key === "Enter") { e.preventDefault(); run(); }
+  if (e.key === "Tab") { e.preventDefault(); insertAtCursor("  "); }
+});
+document.addEventListener("keydown", e => {
+  if (e.key === "Escape") closeMenus();
+  if (e.key === "/" && document.activeElement.tagName !== "TEXTAREA" && document.activeElement.tagName !== "INPUT") {
+    e.preventDefault(); $("#filter").focus();
+  }
+});
+loadCatalog(false);
+</script>
+</body>
+</html>

@@ -1,0 +1,30 @@
+name: dp_transform
+version: "0.1.0"
+config-version: 2
+profile: dp_transform
+
+model-paths: ["models"]
+macro-paths: ["macros"]
+seed-paths: ["seeds"]
+target-path: "target"
+clean-targets: ["target", "dbt_packages"]
+
+# Every path comes from the environment so the same project runs against the
+# synthetic sample tree on a laptop and the real share on the work machine.
+# The gold destination is set as `external_root` in profiles.yml.
+
+models:
+  dp_transform:
+    staging:
+      # Views: cheap, always current, and they keep bronze as the only copy.
+      +materialized: view
+    intermediate:
+      +materialized: table
+    marts:
+      # External Parquet rather than tables inside the .duckdb file. DuckDB
+      # allows one writer OR many readers, never both - if dbt held the
+      # warehouse open the hub's read-only handle would fail intermittently.
+      # Writing marts out as Parquet removes the contention entirely, and it is
+      # exactly the shape the hub's catalog already scans.
+      +materialized: external
+      +format: parquet

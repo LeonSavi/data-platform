@@ -1,0 +1,29 @@
+[project]
+name = "dp-hub"
+version = "0.1.0"
+description = "FastAPI app: catalog, SQL console, exports, AI console. Serves the frontend."
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "dp-core",
+    "duckdb>=1.1",
+    # duckdb imports pytz lazily to build tz-aware datetimes, so SELECT now()
+    # and any TIMESTAMPTZ value fail without it. It only arrived transitively
+    # via dagster/dbt, which the default sync excludes - so a plain
+    # `uv sync` pruned it and broke tz queries.
+    "pytz>=2024.1",
+    "fastapi>=0.115",
+    "uvicorn[standard]>=0.32",
+]
+
+[project.scripts]
+dp-hub = "dp_hub.__main__:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/dp_hub"]
+
+[tool.uv.sources]
+dp-core = { workspace = true }

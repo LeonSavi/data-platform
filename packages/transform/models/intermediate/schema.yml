@@ -1,0 +1,26 @@
+version: 2
+
+models:
+  - name: int_positions_enriched
+    description: Positions joined to instrument reference data.
+    columns:
+      - name: isin
+        tests: [not_null]
+  - name: int_trades_enriched
+    description: Trades joined to instrument reference data.
+    columns:
+      - name: trade_id
+        tests: [unique, not_null]
+  - name: int_agenda_resolved
+    description: >
+      Agenda rows with the operative date window picked and status derived.
+      Status is computed, never stored - the workbook stays the system of record.
+    columns:
+      - name: event_id
+        tests: [unique, not_null]
+      - name: status_derived
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ["done", "open", "overdue", "suspended", "unscheduled"]

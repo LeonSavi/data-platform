@@ -1,0 +1,42 @@
+[project]
+# ---------------------------------------------------------------------------
+# CHANGE THIS BEFORE THE FIRST PUBLISH, AND REGISTER THE NAME ON PUBLIC PyPI.
+#
+# `dp-client` is already taken on public PyPI. Any name left unclaimed there is
+# a dependency-confusion hole: pip configured with `extra-index-url` queries the
+# public index too and installs the HIGHEST version it finds anywhere, so a
+# stranger publishing 99.0.0 under this name would win over your internal build.
+#
+# Use something org-namespaced - `<orgslug>-dataplatform` - and register a 0.0.0
+# stub on public PyPI so nobody else can. The import name stays `dp_client`
+# either way; only the distribution name is at risk.
+# ---------------------------------------------------------------------------
+name = "data-platform-client"
+version = "0.1.0"
+description = "Python client for the data platform hub."
+requires-python = ">=3.10"
+dependencies = [
+    "httpx>=0.27",
+    # pandas is the documented default return type, so it belongs in the base
+    # install - a data client that cannot return a DataFrame out of the box
+    # does not do its job. pyarrow is what reads the Parquet the hub streams.
+    "pandas>=2.0",
+    "pyarrow>=14.0",
+]
+
+[project.optional-dependencies]
+polars = ["polars>=1.0"]
+duckdb = ["duckdb>=1.1"]
+all = ["polars>=1.0", "duckdb>=1.1"]
+
+[project.scripts]
+# Deliberately not `dp`: dp-core already claims that server-side, and both
+# could end up on the same machine.
+dphub = "dp_client.cli:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/dp_client"]

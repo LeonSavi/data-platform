@@ -1,0 +1,50 @@
+# --- data never enters the repo -------------------------------------------
+# This repo is public and the source it reads is work data. Nothing under
+# data/ is ever committed, including the synthetic sample tree (regenerate it
+# with `just seed`).
+data/
+*.duckdb
+*.duckdb.wal
+*.parquet
+*.pq
+
+# --- secrets ---------------------------------------------------------------
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# --- python ----------------------------------------------------------------
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+*.egg-info/
+dist/
+build/
+
+# --- dbt -------------------------------------------------------------------
+target/
+dbt_packages/
+logs/
+.user.yml
+
+# --- dagster ---------------------------------------------------------------
+.dagster/
+dagster_home/
+tmp*/
+
+# --- frontend --------------------------------------------------------------
+node_modules/
+frontend/dist/
+frontend/.vite/
+*.tsbuildinfo
+
+# --- editors / os ----------------------------------------------------------
+.DS_Store
+.idea/
+.vscode/

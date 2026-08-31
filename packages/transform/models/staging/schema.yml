@@ -1,0 +1,75 @@
+version: 2
+
+models:
+  - name: stg_trades
+    description: Trades, typed and renamed. One row per trade.
+    columns:
+      - name: trade_id
+        tests: [unique, not_null]
+      - name: side
+        tests:
+          - accepted_values:
+              arguments:
+                values: ["BUY", "SELL"]
+      - name: notional
+        tests: [not_null]
+
+  - name: stg_positions
+    description: Positions, typed. market_value is nullable.
+    columns:
+      - name: isin
+        tests: [not_null]
+
+  - name: stg_instruments
+    description: Instrument reference data.
+    columns:
+      - name: isin
+        tests: [unique, not_null]
+      - name: asset_class
+        tests:
+          - accepted_values:
+              arguments:
+                values: ["EQUITY", "BOND", "FUND", "ETF"]
+
+  - name: stg_counterparties
+    description: Counterparty reference data.
+    columns:
+      - name: counterparty_id
+        tests: [unique, not_null]
+
+  - name: stg_emails
+    description: NAV mails with the numbers pulled out of the body text.
+    columns:
+      - name: message_id
+        tests: [unique, not_null]
+      - name: nav_per_unit
+        description: Null for any mail that failed to decode.
+
+  - name: stg_agenda
+    description: The agenda workbook, typed. One row per event or task.
+    columns:
+      - name: event_id
+        tests: [unique, not_null]
+      - name: due_kind
+        tests:
+          - accepted_values:
+              arguments:
+                values: ["date", "year", "quarter", "month", "quarter_range",
+                         "month_range", "year_range", "date_range", "tba",
+                         "blank", "unparsed"]
+      - name: products_kind
+        tests:
+          - accepted_values:
+              arguments:
+                values: ["codes", "freetext", "blank"]
+
+  - name: stg_agenda_products
+    description: One row per instrument or index code named by an agenda event.
+    columns:
+      - name: token
+        tests: [not_null]
+      - name: token_kind
+        tests:
+          - accepted_values:
+              arguments:
+                values: ["instrument", "index"]

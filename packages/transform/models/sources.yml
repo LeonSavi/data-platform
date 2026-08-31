@@ -1,0 +1,58 @@
+version: 2
+
+sources:
+  - name: bronze
+    description: >
+      Immutable Parquet landed by the Dagster extract assets. This is the only
+      copy of the source data the pipeline owns - the share itself is never
+      written to and is not a dbt source.
+    meta:
+      external_location: "{{ env_var('DP_BRONZE_DIR') }}/{name}.parquet"
+    tables:
+      - name: trades
+        description: Executed trades, one row per trade.
+        columns:
+          - name: trade_id
+            tests: [unique, not_null]
+          - name: dt
+            tests: [not_null]
+      - name: positions
+        description: End-of-day positions. market_value is nullable by design.
+        columns:
+          - name: isin
+            tests: [not_null]
+      - name: instruments
+        description: Instrument reference data.
+        columns:
+          - name: isin
+            tests: [unique, not_null]
+      - name: counterparties
+        description: Counterparty reference data, landed from a CSV.
+        columns:
+          - name: counterparty_id
+            tests: [unique, not_null]
+      - name: emails
+        description: >
+          Parsed mailbox exports. Rows with status <> 'ok' failed to decode and
+          are kept so counts still reconcile - see docs/incidents/PLAYBOOK.md.
+      - name: documents
+        description: Extracted PDF text, one row per document.
+      - name: agenda
+        description: >
+          The operational agenda workbook, one row per event or task, read
+          positionally from every sheet. Rows with status <> 'ok' had a date
+          nothing could be made of and are kept so counts still reconcile.
+        columns:
+          - name: event_id
+            tests: [unique, not_null]
+          - name: sheet_name
+            tests: [not_null]
+      - name: agenda_products
+        description: >
+          Agenda events exploded to one row per code. token_kind is
+          'instrument' left of the pipe in the source cell, 'index' right of it.
+        columns:
+          - name: event_id
+            tests: [not_null]
+          - name: token
+            tests: [not_null]

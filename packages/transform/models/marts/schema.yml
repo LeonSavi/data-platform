@@ -1,0 +1,44 @@
+version: 2
+
+models:
+  - name: mart_exposure_by_asset_class
+    description: >
+      Exposure rolled up by asset class and domicile. Materialised as external
+      Parquet into the gold folder, where the hub picks it up automatically.
+    columns:
+      - name: asset_class
+        tests: [not_null]
+      - name: position_count
+        tests: [not_null]
+
+  - name: mart_trade_summary
+    description: Trades per day, venue and asset class.
+    columns:
+      - name: trade_date
+        tests: [not_null]
+      - name: trade_count
+        tests: [not_null]
+
+  - name: mart_daily_nav
+    description: NAV from the mailbox, joined to that day's traded notional.
+    columns:
+      - name: nav_date
+        tests: [unique, not_null]
+
+  - name: mart_agenda_calendar
+    description: >
+      What is due and whether it happened, one row per agenda event. The
+      obligations shape the provider-delivery feed will also land in.
+    columns:
+      - name: obligation_id
+        tests: [unique, not_null]
+      - name: status
+        tests: [not_null]
+
+  - name: mart_agenda_by_index
+    description: Agenda events joined to every instrument and index code they touch.
+    columns:
+      - name: index_code
+        tests: [not_null]
+      - name: event_id
+        tests: [not_null]
