@@ -102,7 +102,12 @@ def render(spec: dict) -> str:
     for name, schema in sorted(schemas.items()):
         doc = schema.get("description")
         if doc:
-            out.append("/**\n" + "\n".join(f" * {ln}" for ln in doc.strip().splitlines()) + "\n */")
+            # rstrip: a blank docstring line would otherwise emit " * " with a
+            # trailing space, which pre-commit's trim-trailing-whitespace hook
+            # strips - leaving the committed file permanently unable to match
+            # its own generator. Two guards, fighting.
+            body = "\n".join(f" * {ln}".rstrip() for ln in doc.strip().splitlines())
+            out.append("/**\n" + body + "\n */")
         if "enum" in schema and schema.get("type") == "string":
             out.append(f"export type {name} = {ts_type(schema)};\n")
         else:
