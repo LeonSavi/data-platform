@@ -141,9 +141,10 @@ just pipeline         # run it headless
 just dagster          # then open http://127.0.0.1:3000
 ```
 
-`just pipeline` runs the whole thing: six extract assets read the share and
-land bronze Parquet, then dbt builds five staging views, two intermediate
-tables and three marts, running 29 data tests along the way.
+`just pipeline` runs the whole thing: eight extract assets read the share and
+land bronze Parquet, then dbt builds seven staging views, three intermediate
+tables and five marts, running 49 data tests along the way. The shape of it is
+the diagram in [`ARCHITECTURE.md`](ARCHITECTURE.md#data-flow).
 
 In the Dagster UI, **Catalog → mart_daily_nav → Lineage → Upstream → All** is
 the picture worth looking at:

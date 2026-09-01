@@ -68,12 +68,16 @@ docs                 architecture, runbook, incident playbook
 ## Data flow
 
 ```
-V:\  (read-only)  →  Dagster sensor  →  extract  →  bronze/*.parquet
-                                                        ↓ dbt
+V:\  (read-only)  ->  Dagster sensor  ->  extract  ->  bronze/*.parquet
+                                                        |  dbt
                                                     warehouse.duckdb
-                                                        ↓ external materialisation
-                                                    gold/*.parquet  →  hub  →  UI
+                                                        |  external materialisation
+                                                    gold/*.parquet  ->  hub  ->  UI
 ```
+
+The full picture - including the source share as a queryable root in its own right, the saved-view
+promotion loop, and what changes on a work machine - is the diagram in
+[`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md#data-flow).
 
 dbt's marts are written as external Parquet rather than left inside DuckDB, so
 the hub can read them while dbt is building. DuckDB allows one writer *or* many

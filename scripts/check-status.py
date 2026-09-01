@@ -8,6 +8,7 @@ verify mechanically.
 
 from __future__ import annotations
 
+import re
 import sys
 from pathlib import Path
 
@@ -50,6 +51,22 @@ def main() -> int:
     ):
         if "absent" in roadmap and (ROOT / rel).exists():
             problems.append(f"ROADMAP implies {rel} is absent, but it exists")
+
+    # The data-flow diagram names packages and settings. Nothing else checks it,
+    # which is exactly how the ASCII one it replaced drifted into describing an
+    # "AI console" that was never built. This is coarse on purpose: it does not
+    # validate the shape, only that every thing the picture points at still exists.
+    diagram = (ROOT / "docs" / "ARCHITECTURE.md").read_text(encoding="utf-8")
+    if "```mermaid" not in diagram:
+        problems.append("docs/ARCHITECTURE.md has lost its mermaid data-flow diagram")
+    block = diagram.partition("```mermaid")[2].partition("```")[0]
+    for package in sorted(set(re.findall(r"packages/[a-z]+", block))):
+        if not (ROOT / package).is_dir():
+            problems.append(f"the diagram names {package}/, which does not exist")
+    settings = (ROOT / "packages/core/src/dp_core/settings.py").read_text(encoding="utf-8")
+    for var in sorted(set(re.findall(r"\bDP_[A-Z_]+\b", diagram))):
+        if var.removeprefix("DP_").lower() not in settings:
+            problems.append(f"docs/ARCHITECTURE.md names {var}, which is not a setting")
 
     # Every ADR file is indexed, and every indexed ADR exists.
     adr_dir = ROOT / "docs" / "adr"

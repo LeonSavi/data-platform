@@ -50,12 +50,12 @@ export interface CatalogResponse {
 
 /**
  * One queryable relation.
- * 
+ *
  * Heterogeneous by construction: file-backed tables come from ``Catalog``,
  * view-backed ones from ``ViewStore.register_into``, and both land in the same
  * array. ``owner`` and ``description`` are set only on views - but they must
  * be declared here, or FastAPI would filter them off the wire.
- * 
+ *
  * File-backed rows consequently gain ``owner: null`` and ``description: null``,
  * which they did not carry before. Additive, and the only payload change in
  * this file.
@@ -93,9 +93,9 @@ export interface DeletedResponse {
 
 /**
  * The domain error envelope: ``{"error": "..."}``.
- * 
+ *
  * Raised through the handlers in ``app.py`` for 400, 401, 403 and 500.
- * 
+ *
  * **This is not the only error shape.** Starlette answers 404, 405 and 422
  * itself with ``{"detail": ...}`` - a string for 404/405, a list of validation
  * objects for 422 - and never passes through our handlers. Any client has to
